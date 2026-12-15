@@ -1,0 +1,1910 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Story Service",
+    "description": "Microservice managing story texts, file storage, indexing, and lore consistency integration.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/stories": {
+      "post": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Create Story",
+        "description": "Each milestone accepts at most one source story (CREATES). A duplicate is rejected with Conflict (400). Ordinary stories are appended, while a source is fixed at position zero.",
+        "operationId": "create_story_api_v1_stories_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoryCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_StoryResponse_"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ]
+      }
+    },
+    "/api/v1/stories:search": {
+      "post": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "List Stories",
+        "operationId": "list_stories_api_v1_stories_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest_StoryFilter_"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_StoryResponse_"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ]
+      }
+    },
+    "/api/v1/stories:reorder": {
+      "post": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Reorder Stories",
+        "description": "Atomically swap two adjacent ordinary stories in the same Chronicle milestone. Source stories remain pinned at position zero.",
+        "operationId": "reorder_stories_api_v1_stories_reorder_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoryReorderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_list_StoryOrderItem__"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ]
+      }
+    },
+    "/api/v1/stories:check": {
+      "post": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Check Story",
+        "operationId": "check_story_api_v1_stories_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoryCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_StoryCheckResponse_"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ]
+      }
+    },
+    "/api/v1/stories:check-all": {
+      "post": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Check All Stories",
+        "operationId": "check_all_stories_api_v1_stories_check_all_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pagination"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_StoryResponse_"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ]
+      }
+    },
+    "/api/v1/stories:usage": {
+      "post": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Story Usage",
+        "operationId": "story_usage_api_v1_stories_usage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_UsageResponse_"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ]
+      }
+    },
+    "/api/v1/stories/{story_id}": {
+      "get": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Get Story By Id",
+        "operationId": "get_story_by_id_api_v1_stories__story_id__get",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Story Id"
+            }
+          },
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_StoryDetailResponse_"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Update Story By Id",
+        "description": "An existing source may be edited; a new CREATES link to an occupied milestone is rejected with Conflict (400). Removing CREATES frees that milestone. The server manages story positions.",
+        "operationId": "update_story_by_id_api_v1_stories__story_id__patch",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Story Id"
+            }
+          },
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoryUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_StoryResponse_"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Delete Story By Id",
+        "operationId": "delete_story_by_id_api_v1_stories__story_id__delete",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Story Id"
+            }
+          },
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_NoneType_"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or canon conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal or upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Health Check",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_dict_str__str__"
+                }
+              }
+            },
+            "headers": {
+              "TraceId": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Distributed trace identifier"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "TraceId",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Optional propagated trace identifier"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ConsistencyWarningDTO": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "nullable": true,
+            "type": "integer"
+          },
+          "event_title": {
+            "title": "Event Title",
+            "nullable": true,
+            "type": "string"
+          },
+          "character_id": {
+            "title": "Character Id",
+            "nullable": true,
+            "type": "integer"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "missing_prerequisites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Prerequisites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ConsistencyWarningDTO"
+      },
+      "CursorMeta": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "cursor",
+            "enum": [
+              "cursor"
+            ]
+          },
+          "cursor": {
+            "title": "Cursor",
+            "nullable": true,
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "next_cursor": {
+            "title": "Next Cursor",
+            "nullable": true,
+            "type": "string"
+          },
+          "previous_cursor": {
+            "title": "Previous Cursor",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cursor",
+          "limit",
+          "next_cursor",
+          "previous_cursor"
+        ],
+        "title": "CursorMeta"
+      },
+      "DataResponse_NoneType_": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "title": "Data",
+            "nullable": true,
+            "enum": [
+              null
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[NoneType]"
+      },
+      "DataResponse_StoryCheckResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StoryCheckResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[StoryCheckResponse]"
+      },
+      "DataResponse_StoryDetailResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StoryDetailResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[StoryDetailResponse]"
+      },
+      "DataResponse_StoryResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StoryResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[StoryResponse]"
+      },
+      "DataResponse_UsageResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/UsageResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[UsageResponse]"
+      },
+      "DataResponse_dict_str__str__": {
+        "properties": {
+          "data": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[dict[str, str]]"
+      },
+      "DataResponse_list_StoryOrderItem__": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/StoryOrderItem"
+            },
+            "type": "array",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[list[StoryOrderItem]]"
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "NotFoundHttpException",
+          "ValidationError",
+          "Conflict",
+          "DependencyRemovalConfirmationRequired",
+          "StaleConfirmation",
+          "ResourceInUse",
+          "UpstreamServiceError",
+          "InternalServerError",
+          "BadRequest",
+          "Unauthorized",
+          "Forbidden"
+        ],
+        "title": "ErrorCode"
+      },
+      "ErrorItem": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "meta": {
+            "title": "Meta",
+            "nullable": true,
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorItem"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "title": "Data",
+            "nullable": true,
+            "enum": [
+              null
+            ]
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorItem"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "errors"
+        ],
+        "title": "ErrorResponse"
+      },
+      "EventRole": {
+        "type": "string",
+        "enum": [
+          "REQUIRES",
+          "CREATES",
+          "REFERENCES"
+        ],
+        "title": "EventRole"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "OffsetMeta": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "offset",
+            "enum": [
+              "offset"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "offset",
+          "limit",
+          "total"
+        ],
+        "title": "OffsetMeta"
+      },
+      "PageMeta": {
+        "properties": {
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OffsetMeta"
+              },
+              {
+                "$ref": "#/components/schemas/CursorMeta"
+              }
+            ],
+            "title": "Pagination"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pagination"
+        ],
+        "title": "PageMeta"
+      },
+      "Page_StoryResponse_": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/StoryResponse"
+            },
+            "type": "array",
+            "title": "Data"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "Page[StoryResponse]"
+      },
+      "Pagination": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "offset",
+              "cursor"
+            ],
+            "title": "Type",
+            "default": "offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "nullable": true,
+            "type": "integer",
+            "minimum": 0.0
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Limit",
+            "default": 10
+          },
+          "cursor": {
+            "title": "Cursor",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "title": "Pagination"
+      },
+      "SearchRequest_StoryFilter_": {
+        "properties": {
+          "filter": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StoryFilter"
+              }
+            ]
+          },
+          "sort": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sort"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "type": "object",
+        "title": "SearchRequest[StoryFilter]"
+      },
+      "StoryCheckRequest": {
+        "properties": {
+          "character_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Character Ids"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/StoryEventInput"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "primary_event_id": {
+            "title": "Primary Event Id",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "title": "StoryCheckRequest"
+      },
+      "StoryCheckResponse": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "canon_checked": {
+            "type": "boolean",
+            "title": "Canon Checked"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyWarningDTO"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "valid",
+          "canon_checked"
+        ],
+        "title": "StoryCheckResponse"
+      },
+      "StoryCreate": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "summary": {
+            "title": "Summary",
+            "nullable": true,
+            "type": "string"
+          },
+          "character_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Character Ids"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/StoryEventInput"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "primary_event_id": {
+            "title": "Primary Event Id",
+            "nullable": true,
+            "type": "integer",
+            "exclusiveMinimum": true,
+            "minimum": 0.0
+          },
+          "content": {
+            "title": "Content",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "StoryCreate"
+      },
+      "StoryDetailResponse": {
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "summary": {
+            "title": "Summary",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "file_path": {
+            "title": "File Path",
+            "nullable": true,
+            "type": "string"
+          },
+          "primary_event_id": {
+            "title": "Primary Event Id",
+            "nullable": true,
+            "type": "integer"
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "description": "Server-managed position within the Chronicle milestone.",
+            "default": 0
+          },
+          "chronicle_event_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Chronicle Event Ids",
+            "description": "Milestones where this story appears in the Chronicle."
+          },
+          "character_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Character Ids"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/StoryEventResponse"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "search_excerpt": {
+            "title": "Search Excerpt",
+            "nullable": true,
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyWarningDTO"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "canon_checked": {
+            "type": "boolean",
+            "title": "Canon Checked",
+            "default": false
+          },
+          "content": {
+            "title": "Content",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": [
+          "created_at",
+          "title",
+          "id"
+        ],
+        "title": "StoryDetailResponse"
+      },
+      "StoryEventInput": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "exclusiveMinimum": true,
+            "title": "Event Id",
+            "minimum": 0.0
+          },
+          "role": {
+            "$ref": "#/components/schemas/EventRole",
+            "default": "REFERENCES"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id"
+        ],
+        "title": "StoryEventInput"
+      },
+      "StoryEventResponse": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "exclusiveMinimum": true,
+            "title": "Event Id",
+            "minimum": 0.0
+          },
+          "role": {
+            "$ref": "#/components/schemas/EventRole",
+            "default": "REFERENCES"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id"
+        ],
+        "title": "StoryEventResponse"
+      },
+      "StoryFilter": {
+        "properties": {
+          "character_id": {
+            "title": "Character Id",
+            "nullable": true,
+            "type": "integer"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "nullable": true,
+            "type": "integer"
+          },
+          "role": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventRole"
+              }
+            ]
+          },
+          "query": {
+            "title": "Query",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "nullable": true,
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object",
+        "title": "StoryFilter"
+      },
+      "StoryOrderItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "sort_order"
+        ],
+        "title": "StoryOrderItem"
+      },
+      "StoryReorderRequest": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "exclusiveMinimum": true,
+            "title": "Event Id",
+            "minimum": 0.0
+          },
+          "story_id": {
+            "type": "integer",
+            "exclusiveMinimum": true,
+            "title": "Story Id",
+            "minimum": 0.0
+          },
+          "neighbor_id": {
+            "type": "integer",
+            "exclusiveMinimum": true,
+            "title": "Neighbor Id",
+            "description": "Adjacent ordinary story to swap with.",
+            "minimum": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "story_id",
+          "neighbor_id"
+        ],
+        "title": "StoryReorderRequest"
+      },
+      "StoryResponse": {
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "summary": {
+            "title": "Summary",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "file_path": {
+            "title": "File Path",
+            "nullable": true,
+            "type": "string"
+          },
+          "primary_event_id": {
+            "title": "Primary Event Id",
+            "nullable": true,
+            "type": "integer"
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "description": "Server-managed position within the Chronicle milestone.",
+            "default": 0
+          },
+          "chronicle_event_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Chronicle Event Ids",
+            "description": "Milestones where this story appears in the Chronicle."
+          },
+          "character_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Character Ids"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/StoryEventResponse"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "search_excerpt": {
+            "title": "Search Excerpt",
+            "nullable": true,
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyWarningDTO"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "canon_checked": {
+            "type": "boolean",
+            "title": "Canon Checked",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "created_at",
+          "title",
+          "id"
+        ],
+        "title": "StoryResponse"
+      },
+      "StoryUpdate": {
+        "properties": {
+          "title": {
+            "title": "Title",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "summary": {
+            "title": "Summary",
+            "nullable": true,
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "nullable": true,
+            "type": "string"
+          },
+          "primary_event_id": {
+            "title": "Primary Event Id",
+            "nullable": true,
+            "type": "integer",
+            "exclusiveMinimum": true,
+            "minimum": 0.0
+          },
+          "character_ids": {
+            "title": "Character Ids",
+            "nullable": true,
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "events": {
+            "title": "Events",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/StoryEventInput"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object",
+        "title": "StoryUpdate"
+      },
+      "UsageRequest": {
+        "properties": {
+          "character_id": {
+            "title": "Character Id",
+            "nullable": true,
+            "type": "integer"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "title": "UsageRequest"
+      },
+      "UsageResponse": {
+        "properties": {
+          "story_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Story Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "story_ids"
+        ],
+        "title": "UsageResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

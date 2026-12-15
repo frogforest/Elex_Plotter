@@ -1,32 +1,45 @@
-from datetime import datetime
-from typing import Generic, TypeVar
-
 from pydantic import BaseModel, ConfigDict, Field
-from story_app.models.entities import EventRole
 
-T = TypeVar("T")
+from story_app.core.contract import Timestamped
+from story_app.models.entities import EventRole
 
 
 class StoryEventInput(BaseModel):
-    event_id: int
-    role: EventRole = Field(default=EventRole.REFERENCES)
+    event_id: int = Field(gt=0)
+    role: EventRole = EventRole.REFERENCES
 
 
-class StoryEventResponse(BaseModel):
-    event_id: int
-    role: EventRole
+class StoryEventResponse(StoryEventInput):
     model_config = ConfigDict(from_attributes=True)
 
 
 class StoryBase(BaseModel):
-    title: str = Field(..., min_length=1, max_length=200)
-    summary: str | None = Field(default=None)
+    title: str = Field(min_length=1, max_length=200)
+    summary: str | None = None
 
 
 class StoryCreate(StoryBase):
     character_ids: list[int] = Field(default_factory=list)
     events: list[StoryEventInput] = Field(default_factory=list)
-    content: str | None = Field(default=None, description="Story text content to save as txt file")
+    primary_event_id: int | None = Field(default=None, gt=0)
+    content: str | None = None
+
+
+class StoryUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    summary: str | None = None
+    content: str | None = None
+    primary_event_id: int | None = Field(default=None, gt=0)
+    character_ids: list[int] | None = None
+    events: list[StoryEventInput] | None = None
+
+
+class StoryFilter(BaseModel):
+    character_id: int | None = None
+    event_id: int | None = None
+    role: EventRole | None = None
+    query: str | None = None
+    id: list[int] | None = None
 
 
 class ConsistencyWarningDTO(BaseModel):
@@ -38,29 +51,54 @@ class ConsistencyWarningDTO(BaseModel):
     missing_prerequisites: list[str] = Field(default_factory=list)
 
 
-class StoryResponse(StoryBase):
+class StoryResponse(StoryBase, Timestamped):
     id: int
-    created_at: datetime
     file_path: str | None = None
+    primary_event_id: int | None = None
+    sort_order: int = Field(
+        default=0, description="Server-managed position within the Chronicle milestone."
+    )
+    chronicle_event_ids: list[int] = Field(
+        default_factory=list, description="Milestones where this story appears in the Chronicle."
+    )
     character_ids: list[int] = Field(default_factory=list)
     events: list[StoryEventResponse] = Field(default_factory=list)
-    warnings: list[ConsistencyWarningDTO] = Field(
-        default_factory=list,
-        description="Canon consistency warnings returned by Lore Service",
-    )
-    model_config = ConfigDict(from_attributes=True)
+    search_excerpt: str | None = None
+    warnings: list[ConsistencyWarningDTO] = Field(default_factory=list)
+    canon_checked: bool = False
 
 
 class StoryDetailResponse(StoryResponse):
-    content: str | None = Field(default=None, description="Loaded text content if txt file exists")
+    content: str | None = None
 
 
-class MetaPagination(BaseModel):
-    current_page: int
-    per_page: int
-    total: int
+class StoryCheckRequest(BaseModel):
+    character_ids: list[int] = Field(default_factory=list)
+    events: list[StoryEventInput] = Field(default_factory=list)
+    primary_event_id: int | None = None
 
 
-class PaginatedResponse(BaseModel, Generic[T]):
-    data: list[T]
-    meta: MetaPagination
+class StoryCheckResponse(BaseModel):
+    valid: bool
+    canon_checked: bool
+    warnings: list[ConsistencyWarningDTO] = Field(default_factory=list)
+
+
+class UsageRequest(BaseModel):
+    character_id: int | None = None
+    event_id: int | None = None
+
+
+class UsageResponse(BaseModel):
+    story_ids: list[int]
+
+
+class StoryReorderRequest(BaseModel):
+    event_id: int = Field(gt=0)
+    story_id: int = Field(gt=0)
+    neighbor_id: int = Field(gt=0, description="Adjacent ordinary story to swap with.")
+
+
+class StoryOrderItem(BaseModel):
+    id: int
+    sort_order: int

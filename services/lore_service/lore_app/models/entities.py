@@ -1,28 +1,31 @@
 import enum
 from datetime import datetime
 
-from lore_app.core.database import Base
 from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from lore_app.core.database import Base
 
-class CharacterType(str, enum.Enum):
+
+class CharacterType(enum.StrEnum):
     COMPANION = "COMPANION"
     NPC = "NPC"
     PROTAGONIST = "PROTAGONIST"
     ANTAGONIST = "ANTAGONIST"
 
 
-class EventType(str, enum.Enum):
+class EventType(enum.StrEnum):
     COMPANION_JOIN = "COMPANION_JOIN"
     NPC_APPEAR = "NPC_APPEAR"
     REVELATION = "REVELATION"
     RELATIONSHIP = "RELATIONSHIP"
     WORLD_STATE = "WORLD_STATE"
     PLOT_MILESTONE = "PLOT_MILESTONE"
+    CHARACTER_BACKSTORY = "CHARACTER_BACKSTORY"
+    CHARACTER_DEATH = "CHARACTER_DEATH"
 
 
-class ParticipantRole(str, enum.Enum):
+class ParticipantRole(enum.StrEnum):
     INITIATOR = "INITIATOR"
     TARGET = "TARGET"
     PARTICIPANT = "PARTICIPANT"
@@ -56,6 +59,7 @@ class WorldEvent(Base):
         Enum(EventType), default=EventType.PLOT_MILESTONE, nullable=False
     )
     description: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -124,3 +128,26 @@ class EventParticipant(Base):
     __table_args__ = (
         UniqueConstraint("event_id", "character_id", name="uq_event_participant_event_character"),
     )
+
+
+class CharacterProfile(Base):
+    """Separate table: existing character rows need no destructive migration."""
+
+    __tablename__ = "character_profiles"
+    character_id: Mapped[int] = mapped_column(
+        ForeignKey("characters.id", ondelete="CASCADE"), primary_key=True
+    )
+    biography: Mapped[str | None] = mapped_column(String(8000))
+    faction: Mapped[str | None] = mapped_column(String(200))
+    portrait_url: Mapped[str | None] = mapped_column(String(1000))
+
+
+class CharacterRelationship(Base):
+    __tablename__ = "character_relationships"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    character_id: Mapped[int] = mapped_column(
+        ForeignKey("characters.id", ondelete="CASCADE"), index=True
+    )
+    target_id: Mapped[int] = mapped_column(ForeignKey("characters.id", ondelete="CASCADE"))
+    label: Mapped[str] = mapped_column(String(200))
+    __table_args__ = (UniqueConstraint("character_id", "target_id", name="uq_character_relation"),)

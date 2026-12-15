@@ -53,7 +53,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["lore_service", "story_service"]
+known-first-party = ["lore_app", "story_app"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -91,3 +91,4 @@ pythonpath = [
     "services/story_service",
 ]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

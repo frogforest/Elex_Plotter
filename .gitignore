@@ -60,3 +60,6 @@ $RECYCLE.BIN/
 storage/
 services/story_service/storage/*
 !services/story_service/storage/.gitkeep
+
+# Local settings and virtual environments
+.env

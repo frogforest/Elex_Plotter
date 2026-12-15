@@ -1,62 +1,148 @@
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from story_app.core.contract import (
+    ERROR_RESPONSES,
+    ApiError,
+    DataResponse,
+    Page,
+    Pagination,
+    ResourceNotFoundException,
+    SearchRequest,
+    paginate,
+)
 from story_app.core.database import get_db
-from story_app.core.exceptions import ResourceNotFoundException
-from story_app.models.entities import EventRole
+from story_app.models.entities import Story, StoryCharacter, StoryEvent
 from story_app.schemas.dto import (
-    MetaPagination,
-    PaginatedResponse,
+    StoryCheckRequest,
+    StoryCheckResponse,
     StoryCreate,
     StoryDetailResponse,
+    StoryFilter,
+    StoryOrderItem,
+    StoryReorderRequest,
     StoryResponse,
+    StoryUpdate,
+    UsageRequest,
+    UsageResponse,
 )
 from story_app.services.search_engine import SearchEngine
 from story_app.services.story_manager import StoryManager
+from story_app.services.story_order import reorder_story
 
-router = APIRouter(prefix="/stories", tags=["Stories"])
+router = APIRouter(tags=["Stories"], responses=ERROR_RESPONSES)
 
 
 def get_story_manager(db: AsyncSession = Depends(get_db)) -> StoryManager:
     return StoryManager(session=db)
 
 
-@router.post("", response_model=StoryResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/stories",
+    response_model=DataResponse[StoryResponse],
+    description="Each milestone accepts at most one source story (CREATES). A duplicate is rejected with Conflict (400). Ordinary stories are appended, while a source is fixed at position zero.",
+)
 async def create_story(
-    payload: StoryCreate,
-    manager: StoryManager = Depends(get_story_manager),
-) -> StoryResponse:
-    return await manager.create_story(payload)
+    payload: StoryCreate, manager: StoryManager = Depends(get_story_manager)
+) -> DataResponse[StoryResponse]:
+    return DataResponse(data=await manager.create_story(payload))
 
 
-@router.get("", response_model=PaginatedResponse[StoryResponse])
+@router.post("/stories:search", response_model=Page[StoryResponse])
 async def list_stories(
-    character_id: int | None = Query(default=None, alias="filter[character_id]"),
-    event_id: int | None = Query(default=None, alias="filter[event_id]"),
-    event_role: EventRole | None = Query(default=None, alias="filter[role]"),
-    search: str | None = Query(default=None, alias="filter[q]"),
-    page: int = Query(default=1, ge=1, alias="page[number]"),
-    per_page: int = Query(default=20, ge=1, le=100, alias="page[size]"),
-    db: AsyncSession = Depends(get_db),
-) -> PaginatedResponse[StoryResponse]:
-    search_engine = SearchEngine(session=db)
-    stories, total = await search_engine.search_stories(
-        character_id=character_id,
-        event_id=event_id,
-        event_role=event_role,
-        query_text=search,
-        page=page,
-        per_page=per_page,
-    )
-    return PaginatedResponse(
-        data=stories,
-        meta=MetaPagination(current_page=page, per_page=per_page, total=total),
-    )
+    payload: SearchRequest[StoryFilter], db: AsyncSession = Depends(get_db)
+) -> Page[StoryResponse]:
+    return await SearchEngine(db).search_stories(payload)
 
 
-@router.get("/{story_id}", response_model=StoryDetailResponse)
-async def get_story_by_id(story_id: int, db: AsyncSession = Depends(get_db)) -> StoryDetailResponse:
-    manager = StoryManager(session=db)
+@router.post(
+    "/stories:reorder",
+    response_model=DataResponse[list[StoryOrderItem]],
+    description="Atomically swap two adjacent ordinary stories in the same Chronicle milestone. Source stories remain pinned at position zero.",
+)
+async def reorder_stories(
+    payload: StoryReorderRequest, db: AsyncSession = Depends(get_db)
+) -> DataResponse[list[StoryOrderItem]]:
+    return DataResponse(data=await reorder_story(db, payload))
+
+
+@router.post("/stories:check", response_model=DataResponse[StoryCheckResponse])
+async def check_story(
+    payload: StoryCheckRequest, manager: StoryManager = Depends(get_story_manager)
+) -> DataResponse[StoryCheckResponse]:
+    return DataResponse(data=await manager.check(payload))
+
+
+@router.post("/stories:check-all", response_model=Page[StoryResponse])
+async def check_all_stories(
+    pagination: Pagination, manager: StoryManager = Depends(get_story_manager)
+) -> Page[StoryResponse]:
+    stories = list(
+        (
+            await manager.session.scalars(
+                select(Story)
+                .options(selectinload(Story.characters), selectinload(Story.events))
+                .order_by(Story.sort_order, Story.id)
+            )
+        ).all()
+    )
+    rows = [await manager.to_response(story) for story in stories]
+    page = paginate(rows, pagination, lambda s: s.id)
+    page.data = await manager.check_many(page.data)
+    return page
+
+
+@router.post("/stories:usage", response_model=DataResponse[UsageResponse])
+async def story_usage(
+    payload: UsageRequest, db: AsyncSession = Depends(get_db)
+) -> DataResponse[UsageResponse]:
+    predicates = []
+    if payload.character_id is not None:
+        predicates.append(Story.characters.any(StoryCharacter.character_id == payload.character_id))
+    if payload.event_id is not None:
+        predicates.extend(
+            [
+                Story.primary_event_id == payload.event_id,
+                Story.events.any(StoryEvent.event_id == payload.event_id),
+            ]
+        )
+    if not predicates:
+        raise ApiError("At least one resource id is required")
+    ids = list(
+        (await db.scalars(select(Story.id).where(or_(*predicates)).order_by(Story.id))).all()
+    )
+    return DataResponse(data=UsageResponse(story_ids=ids))
+
+
+@router.get("/stories/{story_id}", response_model=DataResponse[StoryDetailResponse])
+async def get_story_by_id(
+    story_id: int, manager: StoryManager = Depends(get_story_manager)
+) -> DataResponse[StoryDetailResponse]:
     story = await manager.get_story_detail(story_id)
-    if not story:
+    if story is None:
         raise ResourceNotFoundException("Story", story_id)
-    return story
+    return DataResponse(data=story)
+
+
+@router.patch(
+    "/stories/{story_id}",
+    response_model=DataResponse[StoryResponse],
+    description="An existing source may be edited; a new CREATES link to an occupied milestone is rejected with Conflict (400). Removing CREATES frees that milestone. The server manages story positions.",
+)
+async def update_story_by_id(
+    story_id: int, payload: StoryUpdate, manager: StoryManager = Depends(get_story_manager)
+) -> DataResponse[StoryResponse]:
+    updated = await manager.update_story(story_id, payload)
+    if updated is None:
+        raise ResourceNotFoundException("Story", story_id)
+    return DataResponse(data=updated)
+
+
+@router.delete("/stories/{story_id}", response_model=DataResponse[None])
+async def delete_story_by_id(
+    story_id: int, manager: StoryManager = Depends(get_story_manager)
+) -> DataResponse[None]:
+    await manager.delete_story(story_id)
+    return DataResponse(data=None)

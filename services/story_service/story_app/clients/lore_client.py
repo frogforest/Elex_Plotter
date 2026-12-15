@@ -1,13 +1,17 @@
-from typing import Any
-
 import httpx
+from pydantic import BaseModel, ValidationError
+
 from story_app.core.config import settings
-from story_app.core.exceptions import UpstreamServiceException
+from story_app.core.contract import UpstreamServiceException, trace_headers
+from story_app.schemas.dto import ConsistencyWarningDTO
+
+
+class LoreResult(BaseModel):
+    valid: bool
+    warnings: list[ConsistencyWarningDTO]
 
 
 class LoreServiceClient:
-    """HTTP client for communicating with Lore Service."""
-
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url = (base_url or settings.LORE_SERVICE_URL).rstrip("/")
 
@@ -16,23 +20,22 @@ class LoreServiceClient:
         requires: list[int],
         creates: list[int],
         character_ids: list[int],
-    ) -> dict[str, Any]:
-        """Calls Lore Service POST /api/v1/consistency/check."""
-        url = f"{self.base_url}/api/v1/consistency/check"
+        references: list[int] | None = None,
+    ) -> LoreResult:
         payload = {
             "requires": requires,
             "creates": creates,
+            "references": references or [],
             "participating_character_ids": character_ids,
         }
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                res = await client.post(url, json=payload)
-                if res.status_code != 200:
-                    raise UpstreamServiceException(
-                        "Lore Service",
-                        f"Status {res.status_code}: {res.text}",
-                    )
-                return res.json()  # type: ignore[no-any-return]
-        except httpx.RequestError as exc:
-            # When Lore Service is unreachable or offline, we wrap as upstream exception
-            raise UpstreamServiceException("Lore Service", f"Connection failed: {exc}") from exc
+            async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
+                res = await client.post(
+                    self.base_url + "/api/v1/world-events:check-consistency",
+                    json=payload,
+                    headers=trace_headers(),
+                )
+                res.raise_for_status()
+                return LoreResult.model_validate(res.json()["data"])
+        except (httpx.HTTPError, ValidationError, ValueError, KeyError, TypeError) as exc:
+            raise UpstreamServiceException("Lore Service", str(exc)) from exc

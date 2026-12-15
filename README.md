@@ -1,259 +1,374 @@
-# Canon Story Engine (Lore & Story Microservices)
+# Elex Plotter
 
-Микросервисная система для писателей и создателей авторских миров, решающая задачу структурирования текстов, контроля канона и проверки причинно-следственных связей между сюжетными событиями.
+**Учебное headless-приложение с REST API и микросервисной архитектурой для ведения канона художественного мира.**  
+Версия приложения: 2.6. Язык разработки: Python 3.11+.
 
----
+Авторы: Смирнова Аня, Васильева Полина, группа ПИН-41.
 
-## 🏛️ Архитектура C4
+## 1\. Название и назначение сервисов
 
-### Уровень 2: Контейнеры (C4 Level 2 — Containers)
+Elex Plotter предназначен для организации литературных текстов, персонажей и ключевых событий сюжета. Приложение помогает автору выстраивать хронологию мира, связывать события причинно-следственными зависимостями и выявлять противоречия.
 
-```mermaid
-graph TD
-    User["Автор / Клиентское приложение"]
+Проект состоит из двух независимых микросервисов.
 
-    subgraph SystemBoundary ["Canon Story Platform"]
-        StoryService["Story Service<br/>(FastAPI / Port 8000)<br/>Тексты, поиск, связывание, файловое хранилище"]
-        LoreService["Lore Service<br/>(FastAPI / Port 8001)<br/>Персонажи, канон, DAG событий, проверка логики"]
+### Lore Service — сервис канона и логики мира
 
-        StoryDB[("Story Database<br/>(SQLite / PostgreSQL)")]
-        LoreDB[("Lore Database<br/>(SQLite / PostgreSQL)")]
-        DiskStorage[("File Storage<br/>(story_*.txt)")]
-    end
+Отвечает за хранение и проверку канона:
 
-    User -->|"HTTP / REST API"| StoryService
-    StoryService -->|"HTTP / REST API (/consistency/check)"| LoreService
-    StoryService -->|"Чтение / Запись"| StoryDB
-    StoryService -->|"Файловый ввод-вывод"| DiskStorage
-    LoreService -->|"Чтение / Запись"| LoreDB
-```
+* создание, редактирование и удаление персонажей, их биографий, фракций, портретов и отношений;
+* ведение ключевых событий (вех канона), их категорий и участников;
+* построение ориентированного ациклического графа причинно-следственных зависимостей;
+* формирование хронологии, перестановка вех с проверкой зависимостей;
+* выявление противоречий: отсутствующих предпосылок, конфликтующих ролей событий, участия персонажей до их появления или после гибели.
 
----
+### Story Service — сервис историй и текстов
 
-### Уровень 3: Компоненты Story Service (C4 Level 3 — Components)
+Отвечает за хранение и систематизацию литературных произведений:
 
-```mermaid
-graph TD
-    Client["API Client / Author"] --> StoriesRouter["Stories API Router<br/>(/api/v1/stories)"]
+* сохранение, чтение, редактирование и удаление текстов в формате `.txt` (UTF-8);
+* хранение метаданных историй: названия, аннотации, участников и связанных вех;
+* полнотекстовый поиск по названию, аннотации, содержимому текста и имени файла;
+* сопоставление сцен с каноном через роли `REQUIRES` (предшествует сцене), `CREATES` (происходит в сцене), `REFERENCES` (упоминается);
+* проверка черновиков и сохранённых историй на соответствие канону через Lore Service;
+* управление порядком текстов внутри вехи: первоисточник закреплён на первой позиции (0), остальные тексты имеют последовательные позиции.
 
-    StoriesRouter --> StoryManager["Story Manager<br/>(Бизнес-логика создания текстов)"]
-    StoriesRouter --> SearchEngine["Search Engine<br/>(Поиск по персонажам, событиям, тексту)"]
+Сервис допускает не более одного текста-первоисточника на каждую веху. Проверка канона выполняется на основе заданных автором связей и метаданных, а не автоматического анализа смысла литературного текста.
 
-    StoryManager --> LoreClient["Lore Service Client<br/>(httpx: проверка канона)"]
-    StoryManager --> FileStorage["File Storage Manager<br/>(Сохранение .txt файлов)"]
-    StoryManager --> StoryDB[("Story Database<br/>stories, story_characters, story_events")]
-    SearchEngine --> StoryDB
-```
+Для работы с REST API предусмотрен отдельный веб-интерфейс: хроника сюжета, редактор, вехи канона, карточки персонажей и интерактивный граф. Оба микросервиса могут использоваться без веб-интерфейса.
 
----
+## 2\. Архитектура и зависимости
 
-### Уровень 3: Компоненты Lore Service (C4 Level 3 — Components)
+### Схема архитектуры
 
 ```mermaid
-graph TD
-    Client["Story Service / Direct Client"] --> APIRouters["API Routers<br/>/characters, /world-events, /canon"]
+flowchart TD
+    UI\\\["Веб-интерфейс :3000"]
+    L\\\["Lore Service :8001"]
+    S\\\["Story Service :8002"]
+    LD\\\[("lore.db")]
+    SD\\\[("stories.db")]
+    F\\\["storage/texts/\\\*.txt"]
 
-    APIRouters --> ConsistencyChecker["Consistency Checker<br/>(Проверка предпосылок и персонажей)"]
-    APIRouters --> TimelineBuilder["Timeline Builder<br/>(Построение хронологии событий)"]
-    APIRouters --> GraphManager["Dependency Graph Manager<br/>(DAG на NetworkX, валидация циклов)"]
-
-    ConsistencyChecker --> GraphManager
-    TimelineBuilder --> GraphManager
-    ConsistencyChecker --> LoreDB[("Lore Database<br/>characters, world_events, event_dependencies, event_participants")]
-    TimelineBuilder --> LoreDB
+    UI -->|REST API| L
+    UI -->|REST API| S
+    S -->|Проверка канона| L
+    L -->|Проверка использования ресурсов| S
+    L --> LD
+    S --> SD
+    S --> F
 ```
 
----
+Каждый микросервис имеет собственную базу данных. Прямой доступ одного сервиса к базе другого не используется: взаимодействие осуществляется по HTTP с помощью REST API и JSON.
 
-## 📋 Соответствие требованиям проекта
+### Технологии и фреймворки
 
-1. **Линтеры (Анализаторы кода):**
-   * **Ruff** (проверка правил `E`, `W`, `F`, `I` [isort], `B` [bugbear], `UP` [pyupgrade], `SIM` [simplify], `ARG` [unused arguments]).
-   * **Mypy** (строгая статическая типизация с флагами `disallow_untyped_defs = true`, `check_untyped_defs = true`, `no_implicit_optional = true`).
-2. **Code Style Fixer:**
-   * **Black** + **Ruff Formatter** (единый стиль, длина строки 100 символов).
-3. **Unit и Интеграционные тесты:**
-   * **Pytest** + **pytest-asyncio** + **httpx**.
-   * Покрытие:
-     * Граф зависимостей (ацикличность, топологическая сортировка, обнаружение циклов).
-     * API Lore Service (CRUD персонажей, события, проверка консистентности).
-     * API Story Service (сохранение текстов на диск, поиск по персонажам и тексту).
-     * Сквозной интеграционный тест взаимодействия микросервисов (`test_end_to_end_microservices_workflow`).
-4. **Git Hooks:**
-   * **pre-commit** с хуками:
-     * `trailing-whitespace`, `end-of-file-fixer`, `check-yaml`, `check-added-large-files`
-     * `black` (автоформатирование)
-     * `ruff` (автофикс и валидация линтером)
-     * `mypy` (проверка типов)
-     * `pre-push` (автозапуск unit-тестов перед отправкой коммитов).
-5. **API Design Guide (ENSI):**
-   * Множественное число сущностей в URL: `/api/v1/characters`, `/api/v1/world-events`, `/api/v1/stories`.
-   * Именование в `kebab-case`.
-   * Формат фильтрации параметров: `filter[type]`, `filter[character_id]`, `filter[role]`, `filter[q]`.
-   * Формат пагинации: `page[number]`, `page[size]` со структурой ответа `{"data": [...], "meta": {"current_page": 1, "per_page": 20, "total": N}}`.
-   * Обработка ошибок по стандарту **RFC 7807 Problem Details** (`title`, `status`, `detail`, `instance`).
-   * Правильное использование HTTP-статусов: `201 Created`, `200 OK`, `400 Bad Request`, `404 Not Found`, `409 Conflict`, `502 Bad Gateway`.
+|Технология|Назначение|
+|-|-|
+|Python 3.11+|Основной язык разработки|
+|FastAPI, Uvicorn|Реализация REST API и запуск ASGI-серверов|
+|Pydantic, Pydantic Settings|Валидация данных и конфигурация сервисов|
+|SQLAlchemy 2.0, aiosqlite|Асинхронная работа с SQLite|
+|SQLite, FTS5|Хранение данных сервисов; индекс полнотекстового поиска Story Service|
+|NetworkX|Граф зависимостей, обнаружение циклов и топологическая сортировка|
+|HTTPX|Асинхронные HTTP-запросы между микросервисами|
+|aiofiles|Асинхронная работа с текстовыми файлами|
+|OpenTelemetry|Трассировка запросов и передача контекста между сервисами|
+|HTML, CSS, JavaScript|Веб-интерфейс без отдельного frontend-фреймворка|
+|pytest, pytest-asyncio|Модульные и интеграционные тесты|
+|Ruff, Black, Mypy, pre-commit|Анализ кода, форматирование, проверка типов и Git hooks|
 
----
+Зависимости перечислены в файле [requirements-dev.txt](requirements-dev.txt). Драйвер `asyncpg` также предусмотрен в зависимостях для подключения PostgreSQL через SQLAlchemy; штатный локальный режим использует SQLite.
 
-## 🚀 Инструкция по запуску
+### Взаимодействие микросервисов
 
-### 1. Подготовка окружения
+|Отправитель → получатель|Метод и эндпоинт|Назначение|
+|-|-|-|
+|Story → Lore|`POST /api/v1/world-events:check-consistency`|Передача ID связанных событий, их ролей и участников; получение результата проверки канона и предупреждений|
+|Lore → Story|`POST /api/v1/stories:usage`|Проверка, используются ли персонаж или веха в историях перед удалением ресурса|
 
-Требуется **Python 3.11+**.
+Если Lore Service недоступен, Story Service сообщает, что канон не проверен. Если Story Service недоступен, Lore Service не удаляет ресурс, использование которого невозможно проверить.
+
+### Хранение данных
+
+По умолчанию данные хранятся локально:
+
+* `lore.db` — канон, персонажи, вехи и их зависимости;
+* `stories.db` — метаданные историй, связи и поисковый кеш;
+* `storage/texts/` — исходные литературные тексты.
+
+Первичным источником содержания истории является текстовый файл. Индекс поиска обновляется при изменении файлов; при недоступности SQLite FTS5 применяется поиск по кешированному содержимому.
+
+Swagger UI и дополнительная документация Stoplight Elements могут загружать статические ресурсы из CDN. Это не является зависимостью работы REST API. Сами схемы OpenAPI доступны локально.
+
+### Структура проекта
+
+```text
+Elex\\\_Plotter/
+├── services/
+│   ├── lore\\\_service/
+│   │   ├── lore\\\_app/         # API, модели, логика канона
+│   │   └── tests/
+│   └── story\\\_service/
+│       ├── story\\\_app/        # API, хранилище, поиск, клиент Lore
+│       └── tests/
+├── ui/                       # Веб-интерфейс
+├── storage/texts/            # Тексты историй
+├── docs/                     # OpenAPI-схемы обоих сервисов
+├── lore.db                   # База Lore Service
+├── stories.db                # База Story Service
+├── run\\\_app.py                # Запуск двух API и веб-интерфейса
+├── START\\\_ELEX.bat            # Запуск на Windows
+├── requirements-dev.txt      # Зависимости
+├── pyproject.toml            # Настройки линтеров, форматирования и тестов
+├── .pre-commit-config.yaml   # Конфигурация Git hooks
+└── README.md
+```
+
+## 3\. Способы запуска сервисов
+
+### Системные требования
+
+* Python 3.11 или новее;
+* pip;
+* свободные локальные порты 8001, 8002 и 3000 для запуска всего приложения;
+* Git — для работы с репозиторием и Git hooks.
+
+### Вариант 1. Запуск на Windows через PyCharm или терминал
+
+Откройте корневую папку проекта в PyCharm. В терминале из корня проекта создайте виртуальное окружение и установите зависимости:
 
 ```powershell
-# Создание виртуального окружения
 python -m venv .venv
-
-# Активация виртуального окружения (Windows PowerShell)
-.venv\Scripts\Activate.ps1
-
-# Установка всех зависимостей
-pip install -r requirements-dev.txt
+.\\\\.venv\\\\Scripts\\\\python.exe -m pip install -r requirements-dev.txt
+.\\\\.venv\\\\Scripts\\\\python.exe run\\\_app.py
 ```
 
-### 2. Установка Git Hooks
+Если окружение уже создано и выбрано в PyCharm, достаточно установить зависимости и запустить `run\\\_app.py` выбранным интерпретатором.
 
-```powershell
-pre-commit install --hook-type pre-commit --hook-type pre-push
+Альтернативный вариант для Windows — запустить файл `START\\\_ELEX.bat`: он создаёт виртуальное окружение при его отсутствии, при необходимости устанавливает зависимости и запускает приложение.
+
+### Вариант 2. Запуск на Linux или macOS
+
+Из корневой директории проекта:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python run\\\_app.py
 ```
 
-### 3. Проверка качества кода
+`run\\\_app.py` запускает Lore Service, Story Service и статический веб-сервер отдельными процессами. После успешного запуска веб-интерфейс открывается в браузере.
 
-```powershell
-# Запуск линтеров и форматтеров на всех файлах
-pre-commit run --all-files
+|Компонент|Адрес|
+|-|-|
+|Веб-интерфейс|[http://127.0.0.1:3000/](http://127.0.0.1:3000/)|
+|Lore Service|[http://127.0.0.1:8001/health](http://127.0.0.1:8001/health)|
+|Story Service|[http://127.0.0.1:8002/health](http://127.0.0.1:8002/health)|
 
-# Запуск тестов
-pytest -v
+Для остановки приложения нажмите `Ctrl+C` в терминале запуска.
+
+### Вариант 3. Независимый запуск REST API без веб-интерфейса
+
+После установки зависимостей активируйте виртуальное окружение и выполните команды в **двух отдельных терминалах**, находясь в корневой папке проекта.
+
+Lore Service:
+
+```bash
+python -m uvicorn lore\\\_app.main:app --app-dir services/lore\\\_service --host 127.0.0.1 --port 8001
 ```
 
----
+Story Service:
 
-## 🏃 Запуск приложения и серверов
-
-### Вариант 1. Запуск в один клик (Серверы + Веб-интерфейс)
-
-Самый удобный способ: запускает **Lore Service**, **Story Service** и открывает веб-студию:
-
-```powershell
-python run_app.py
+```bash
+python -m uvicorn story\\\_app.main:app --app-dir services/story\\\_service --host 127.0.0.1 --port 8002
 ```
 
-* **Веб-интерфейс приложения:** [http://127.0.0.1:3000](http://127.0.0.1:3000)
-* **Story Service:** [http://127.0.0.1:8002](http://127.0.0.1:8002) (Swagger: `/docs`)
-* **Lore Service:** [http://127.0.0.1:8001](http://127.0.0.1:8001) (Swagger: `/docs`)
+При необходимости веб-интерфейс можно запустить в третьем терминале:
 
----
-
-### Вариант 2. Раздельный запуск микросервисов вручную
-
-#### Lore Service (Сервис канона, порт 8001)
-```powershell
-$env:PYTHONPATH="services/lore_service"
-uvicorn lore_app.main:app --port 8001 --reload
+```bash
+python -m http.server 3000 --bind 127.0.0.1 --directory ui
 ```
 
-#### Story Service (Сервис историй, порт 8002)
-```powershell
-$env:PYTHONPATH="services/story_service"
-uvicorn story_app.main:app --port 8002 --reload
+При первом запуске сервисы создают отсутствующие таблицы в базах. Story Service также приводит позиции текстов внутри вех к последовательному порядку. Перед запуском с существующими данными рекомендуется сделать резервную копию баз и папки `storage`.
+
+### Переменные окружения (.env)
+
+Конфигурация задаётся через Pydantic Settings. Файл `.env` необязателен: при его отсутствии используются значения по умолчанию. При необходимости создайте его в корневой папке проекта.
+
+Пример содержимого:
+
+```dotenv
+LORE\\\_APP\\\_NAME="Lore Service"
+LORE\\\_API\\\_V1\\\_STR=/api/v1
+LORE\\\_DATABASE\\\_URL=sqlite+aiosqlite:///./lore.db
+LORE\\\_STORY\\\_SERVICE\\\_URL=http://127.0.0.1:8002
+LORE\\\_DEBUG=false
+
+STORY\\\_APP\\\_NAME="Story Service"
+STORY\\\_API\\\_V1\\\_STR=/api/v1
+STORY\\\_DATABASE\\\_URL=sqlite+aiosqlite:///./stories.db
+STORY\\\_LORE\\\_SERVICE\\\_URL=http://127.0.0.1:8001
+STORY\\\_STORAGE\\\_DIR=./storage/texts
+STORY\\\_DEBUG=false
 ```
 
----
+|Переменная|Назначение|
+|-|-|
+|`LORE\\\_APP\\\_NAME`, `STORY\\\_APP\\\_NAME`|Названия сервисов в объектах конфигурации|
+|`LORE\\\_API\\\_V1\\\_STR`, `STORY\\\_API\\\_V1\\\_STR`|Префикс маршрутов REST API|
+|`LORE\\\_DATABASE\\\_URL`|Строка подключения к базе Lore Service|
+|`STORY\\\_DATABASE\\\_URL`|Строка подключения к базе Story Service|
+|`LORE\\\_STORY\\\_SERVICE\\\_URL`|Адрес Story Service для проверки использования ресурсов|
+|`STORY\\\_LORE\\\_SERVICE\\\_URL`|Адрес Lore Service для проверки канона|
+|`STORY\\\_STORAGE\\\_DIR`|Директория хранения текстовых файлов|
+|`LORE\\\_DEBUG`, `STORY\\\_DEBUG`|Включение вывода SQL-запросов в журнал|
 
-## 📖 Сценарий использования (Пример работы)
+Относительные пути вычисляются от рабочей директории; для штатного запуска используется корень проекта. Веб-клиент и межсервисные маршруты рассчитаны на указанные порты и префикс `/api/v1`. При их изменении необходимо согласованно изменить конфигурацию клиентов. Приложение предназначено для локального использования и не реализует пользовательскую авторизацию.
 
-### 1. Регистрация персонажей в Lore Service
+## 4\. API-документация
+
+Оба микросервиса предоставляют REST API версии 1. Документация генерируется автоматически на основе схем OpenAPI 3.0.3.
+
+|Документация|Lore Service|Story Service|
+|-|-|-|
+|Swagger UI|[localhost:8001/docs](http://127.0.0.1:8001/docs)|[localhost:8002/docs](http://127.0.0.1:8002/docs)|
+|OpenAPI JSON|[localhost:8001/openapi.json](http://127.0.0.1:8001/openapi.json)|[localhost:8002/openapi.json](http://127.0.0.1:8002/openapi.json)|
+|Stoplight Elements|[localhost:8001/reference](http://127.0.0.1:8001/reference)|[localhost:8002/reference](http://127.0.0.1:8002/reference)|
+|Схемы в репозитории|[lore.openapi.json](docs/lore.openapi.json)|[story.openapi.json](docs/story.openapi.json)|
+
+### Основные эндпоинты Lore Service
+
+Базовый адрес: `http://127.0.0.1:8001`.
+
+|Метод|Эндпоинт|Описание|
+|-|-|-|
+|GET|`/health`|Проверить доступность сервиса|
+|POST|`/api/v1/characters`|Создать персонажа|
+|POST|`/api/v1/characters:search`|Получить список персонажей с поиском и фильтрацией|
+|GET, PATCH, DELETE|`/api/v1/characters/{character\\\_id}`|Получить, изменить или удалить персонажа|
+|POST|`/api/v1/world-events`|Создать веху канона|
+|POST|`/api/v1/world-events:search`|Поиск и фильтрация вех|
+|GET, PATCH, DELETE|`/api/v1/world-events/{event\\\_id}`|Получить, изменить или удалить веху|
+|POST|`/api/v1/event-dependencies`|Добавить причинно-следственную зависимость|
+|DELETE|`/api/v1/event-dependencies/{dependency\\\_id}`|Удалить зависимость по ID|
+|POST|`/api/v1/event-dependencies:remove`|Удалить зависимость по паре событий|
+|POST|`/api/v1/world-events:timeline`|Получить каноническую хронологию|
+|POST|`/api/v1/world-events:reorder`|Изменить порядок вех с проверкой зависимостей|
+|POST|`/api/v1/world-events:check-consistency`|Проверить непротиворечивость событий и участников сцены|
+
+### Основные эндпоинты Story Service
+
+Базовый адрес: `http://127.0.0.1:8002`.
+
+|Метод|Эндпоинт|Описание|
+|-|-|-|
+|GET|`/health`|Проверить доступность сервиса|
+|POST|`/api/v1/stories`|Создать историю и сохранить текстовый файл|
+|POST|`/api/v1/stories:search`|Поиск текстов по метаданным и содержимому, фильтрация по вехам и персонажам|
+|GET|`/api/v1/stories/{story\\\_id}`|Получить историю, её содержание и замечания канона|
+|PATCH|`/api/v1/stories/{story\\\_id}`|Изменить текст, метаданные или связи с каноном|
+|DELETE|`/api/v1/stories/{story\\\_id}`|Удалить историю и связанный текстовый файл|
+|POST|`/api/v1/stories:reorder`|Поменять местами соседние обычные тексты внутри одной вехи|
+|POST|`/api/v1/stories:check`|Проверить черновик на соответствие канону|
+|POST|`/api/v1/stories:check-all`|Проверить сохранённые истории с пагинацией|
+|POST|`/api/v1/stories:usage`|Получить ID историй, использующих персонажа или веху|
+
+### Соглашения API
+
+API использует версионирование маршрутов, JSON, имена полей в `snake\\\_case`, унифицированную оболочку ответа `data`, список ошибок `errors`, метаданные пагинации и трассировку запросов через заголовок `TraceId`. Поиск выполняется через POST-запросы `:search` с объектами фильтрации, сортировки и пагинации (offset/cursor, не более 100 записей на страницу).
+
+Пример запроса полнотекстового поиска в Story Service:
+
 ```http
-POST http://127.0.0.1:8001/api/v1/characters
-Content-Type: application/json
-
-{"name": "Фальк", "type": "COMPANION", "description": "Спутник-андроид"}
-```
-
-```http
-POST http://127.0.0.1:8001/api/v1/characters
-Content-Type: application/json
-
-{"name": "Конрад", "type": "NPC", "description": "Создатель"}
-```
-
-### 2. Создание событий канона и зависимостей в Lore Service
-```http
-POST http://127.0.0.1:8001/api/v1/world-events
+POST http://127.0.0.1:8002/api/v1/stories:search
 Content-Type: application/json
 
 {
-  "title": "Фальк присоединился к отряду",
-  "type": "COMPANION_JOIN",
-  "participants": [{"character_id": 1, "role": "PARTICIPANT"}]
+  "filter": {
+    "query": "древняя карта"
+  },
+  "sort": \\\["sort\\\_order", "id"],
+  "pagination": {
+    "type": "offset",
+    "offset": 0,
+    "limit": 20
+  }
 }
 ```
 
-```http
-POST http://127.0.0.1:8001/api/v1/world-events
-Content-Type: application/json
+Полные форматы запросов, ответов, возможные ошибки и примеры доступны в Swagger UI. При проектировании API использованы соглашения [ENSI API Design Guide](https://docs.ensi.tech/guidelines/api).
 
-{
-  "title": "Конрад впервые появился",
-  "type": "NPC_APPEAR",
-  "participants": [{"character_id": 2, "role": "PARTICIPANT"}]
-}
+## 5\. Как тестировать
+
+### Запуск автоматических тестов
+
+Установите зависимости из `requirements-dev.txt` и активируйте виртуальное окружение. Из корневой директории проекта выполните:
+
+```bash
+python -m pytest
 ```
 
-```http
-POST http://127.0.0.1:8001/api/v1/world-events
-Content-Type: application/json
+Для запуска тестов каждого микросервиса отдельно:
 
-{
-  "title": "Раскрыта правда о происхождении Фалька",
-  "type": "REVELATION",
-  "parent_ids": [1, 2],
-  "participants": [
-    {"character_id": 1, "role": "PARTICIPANT"},
-    {"character_id": 2, "role": "PARTICIPANT"}
-  ]
-}
+```bash
+python -m pytest services/lore\\\_service/tests
+python -m pytest services/story\\\_service/tests
 ```
 
-### 3. Добавление текста в Story Service с автоматической проверкой канона
+Модульные и интеграционные тесты проверяют:
 
-Если автор загружает текст, где раскрывается правда, но не указано появление Конрада:
-```http
-POST http://127.0.0.1:8000/api/v1/stories
-Content-Type: application/json
+* построение графа, топологическую сортировку и запрет циклов;
+* CRUD-операции с персонажами, вехами и историями;
+* проверку канона, последовательности событий и участников;
+* межсервисное взаимодействие и поведение при недоступности смежного сервиса;
+* хранение и поиск текстов, сохранение исходных файлов при ошибках записи;
+* уникальность первоисточника и перестановку текстов внутри вех;
+* корректность OpenAPI-схем.
 
-{
-  "title": "Неожиданное откровение",
-  "character_ids": [1],
-  "events": [
-    {"event_id": 1, "role": "REQUIRES"},
-    {"event_id": 3, "role": "CREATES"}
-  ]
-}
+Тесты используют временные базы SQLite и временную директорию для текстов. Запускать рабочие HTTP-серверы для выполнения тестов не требуется.
+
+Результат проверки текущей версии: **29 тестов пройдено**.
+
+### Линтеры, форматирование и проверка типов
+
+```bash
+python -m ruff check services/lore\\\_service services/story\\\_service conftest.py run\\\_app.py
+python -m black --check services/lore\\\_service services/story\\\_service conftest.py run\\\_app.py
+python -m mypy services/lore\\\_service services/story\\\_service conftest.py run\\\_app.py
 ```
 
-**Ответ Story Service (текст сохраняется, но возвращаются предупреждения канона):**
-```json
-{
-  "id": 1,
-  "title": "Неожиданное откровение",
-  "warnings": [
-    {
-      "code": "MISSING_PREREQUISITES",
-      "event_id": 3,
-      "event_title": "Раскрыта правда о происхождении Фалька",
-      "message": "For event 'Раскрыта правда о происхождении Фалька', the following canon prerequisites are not satisfied in requirements: Конрад впервые появился",
-      "missing_prerequisites": ["Конрад впервые появился"]
-    },
-    {
-      "code": "UNMENTIONED_EVENT_PARTICIPANT",
-      "event_id": 3,
-      "character_id": 2,
-      "message": "Event 'Раскрыта правда о происхождении Фалька' involves character 'Конрад', but this character is not marked as participating in this story."
-    }
-  ]
-}
+Для автоматического форматирования кода:
+
+```bash
+python -m black services/lore\\\_service services/story\\\_service conftest.py run\\\_app.py
 ```
+
+### Git hooks
+
+Конфигурация находится в `.pre-commit-config.yaml`. Для установки hooks в Git-репозитории выполните из корня проекта, используя активное виртуальное окружение:
+
+```bash
+python -m pre\\\_commit install --hook-type pre-commit --hook-type pre-push
+```
+
+Перед коммитом выполняются Ruff, Black и Mypy. Перед отправкой изменений в репозиторий (push) запускаются автоматические тесты pytest.
+
+Ручной запуск проверок:
+
+```bash
+python -m pre\\\_commit run --all-files
+python -m pre\\\_commit run --hook-stage pre-push --all-files
+```
+
+## 6\. Контакты и поддержка
+
+Авторы проекта — студенты группы **ПИН-41**:
+
+|Автор|Telegram|
+|-|-|
+|Смирнова Аня|[@Po\_koshi](https://t.me/Po_koshi)|
+|Васильева Полина|[@soIarfake](https://t.me/soIarfake)|
+
+По вопросам работы приложения, обнаруженным ошибкам и предложениям по развитию можно обращаться к авторам в Telegram. При сообщении об ошибке желательно указывать шаги воспроизведения, версию Python, текст ошибки и, для ошибок API, идентификатор `TraceId`.
+

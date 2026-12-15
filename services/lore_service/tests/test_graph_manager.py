@@ -1,4 +1,5 @@
 import pytest
+
 from lore_app.core.exceptions import ConflictException
 from lore_app.services.graph_manager import DependencyGraphManager
 

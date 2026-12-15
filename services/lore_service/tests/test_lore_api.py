@@ -1,153 +1,221 @@
-from collections.abc import AsyncGenerator
+from typing import Any
 
-import lore_app.models.entities  # noqa: F401
-import pytest
-from httpx import ASGITransport, AsyncClient
-from lore_app.core.database import Base, get_db
+from httpx import AsyncClient
+from openapi_spec_validator import validate
+
+from conftest import Clients
 from lore_app.main import app
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
-
-# StaticPool ensures that SQLite in-memory database persists across connections in memory
-TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
-
-test_engine = create_async_engine(
-    TEST_DB_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-    future=True,
-)
-session_factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
 
 
-async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
-    async with session_factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+async def post(client: AsyncClient, path: str, payload: dict[str, Any]) -> Any:
+    response = await client.post("/api/v1/" + path, json=payload)
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
 
 
-@pytest.fixture(autouse=True)
-async def setup_db() -> AsyncGenerator[None, None]:
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    yield
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+async def make_event(client: AsyncClient, title: str, **fields: Any) -> dict[str, Any]:
+    result = await post(client, "world-events", {"title": title, **fields})
+    return dict(result)
 
 
-@pytest.fixture
-async def client() -> AsyncGenerator[AsyncClient, None]:
-    app.dependency_overrides[get_db] = override_get_db
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        yield ac
-    app.dependency_overrides.clear()
+async def test_health_and_contract(clients: Clients) -> None:
+    trace = "1" * 32
+    response = await clients.lore.get("/health", headers={"TraceId": trace})
+    assert response.json()["data"]["status"] == "ok"
+    assert response.headers["TraceId"] == trace
+    missing = await clients.lore.get("/api/v1/not-found")
+    assert missing.status_code == 404
+    assert missing.json()["errors"][0]["code"] == "NotFoundHttpException"
+    invalid = await clients.lore.post("/api/v1/characters", json={})
+    assert invalid.status_code == 400
+    assert invalid.json()["errors"][0]["code"] == "ValidationError"
 
 
-async def test_health(client: AsyncClient) -> None:
-    response = await client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "lore_service"}
+def test_openapi() -> None:
+    schema = app.openapi()
+    assert schema["openapi"] == "3.0.3"
+    validate(schema)
 
 
-async def test_character_crud(client: AsyncClient) -> None:
-    # 1. Create character
-    create_res = await client.post(
-        "/api/v1/characters",
-        json={"name": "Falk", "type": "COMPANION", "description": "Android companion"},
+async def test_character_crud_profile_and_relationships(clients: Clients) -> None:
+    a = await post(
+        clients.lore, "characters", {"name": "Aster", "biography": "Explorer", "faction": "Guild"}
     )
-    assert create_res.status_code == 201
-    char_data = create_res.json()
-    assert char_data["name"] == "Falk"
-    char_id = char_data["id"]
-
-    # 2. Get character
-    get_res = await client.get(f"/api/v1/characters/{char_id}")
-    assert get_res.status_code == 200
-    assert get_res.json()["name"] == "Falk"
-
-    # 3. List characters with pagination
-    list_res = await client.get("/api/v1/characters?page[number]=1&page[size]=10")
-    assert list_res.status_code == 200
-    data = list_res.json()
-    assert data["meta"]["total"] == 1
-    assert len(data["data"]) == 1
-
-
-async def test_canon_consistency_check_scenario(client: AsyncClient) -> None:
-    falk_res = await client.post("/api/v1/characters", json={"name": "Falk", "type": "COMPANION"})
-    falk_id = falk_res.json()["id"]
-
-    konrad_res = await client.post("/api/v1/characters", json={"name": "Konrad", "type": "NPC"})
-    konrad_id = konrad_res.json()["id"]
-
-    # Create event 1
-    e1_res = await client.post(
-        "/api/v1/world-events",
+    b = await post(clients.lore, "characters", {"name": "Mira", "type": "NPC"})
+    result = await clients.lore.patch(
+        f"/api/v1/characters/{a['id']}",
         json={
-            "title": "Falk joins camp",
-            "type": "COMPANION_JOIN",
-            "participants": [{"character_id": falk_id, "role": "PARTICIPANT"}],
+            "portrait_url": "https://example.com/portrait.png",
+            "relationships": [{"target_id": b["id"], "label": "Ally"}],
         },
     )
-    e1_id = e1_res.json()["id"]
+    assert result.status_code == 200
+    assert result.json()["data"]["relationships"][0]["target_id"] == b["id"]
+    detail = (await clients.lore.get(f"/api/v1/characters/{a['id']}")).json()["data"]
+    assert detail["biography"] == "Explorer" and detail["created_at"].endswith("Z")
+    duplicate = await clients.lore.post("/api/v1/characters", json={"name": "Aster"})
+    assert duplicate.status_code == 400
+    assert (await clients.lore.delete(f"/api/v1/characters/{b['id']}")).json() == {"data": None}
+    assert (await clients.lore.get(f"/api/v1/characters/{a['id']}")).json()["data"][
+        "relationships"
+    ] == []
 
-    # Create event 2
-    e2_res = await client.post(
-        "/api/v1/world-events",
-        json={
-            "title": "Konrad appears",
-            "type": "NPC_APPEAR",
-            "participants": [{"character_id": konrad_id, "role": "PARTICIPANT"}],
+
+async def test_pagination_cursor_and_offset(clients: Clients) -> None:
+    for name in ("C", "A", "B"):
+        await post(clients.lore, "characters", {"name": name})
+    r = await clients.lore.post(
+        "/api/v1/characters:search",
+        json={"sort": ["name"], "pagination": {"type": "offset", "offset": 1, "limit": 1}},
+    )
+    assert r.json()["data"][0]["name"] == "B"
+    assert r.json()["meta"]["pagination"]["total"] == 3
+    r = await clients.lore.post(
+        "/api/v1/characters:search",
+        json={"pagination": {"type": "cursor", "limit": 1}, "sort": ["name"]},
+    )
+    assert r.json()["data"][0]["name"] == "A"
+    cursor = r.json()["meta"]["pagination"]["next_cursor"]
+    next_page = await clients.lore.post(
+        "/api/v1/characters:search",
+        json={"pagination": {"type": "cursor", "limit": 1, "cursor": cursor}, "sort": ["name"]},
+    )
+    assert next_page.json()["data"][0]["name"] == "B"
+
+
+async def test_event_crud_cycles_and_invalid_participants(clients: Clients) -> None:
+    a = await make_event(clients.lore, "A")
+    b = await make_event(clients.lore, "B", parent_ids=[a["id"]])
+    assert a["sort_order"] < b["sort_order"]
+    url = f"/api/v1/world-events/{a['id']}"
+    assert (await clients.lore.patch(url, json={"parent_ids": [b["id"]]})).status_code == 400
+    assert (await clients.lore.patch(url, json={"parent_ids": [a["id"]]})).status_code == 400
+    assert (
+        await clients.lore.patch(url, json={"participants": [{"character_id": 999}]})
+    ).status_code == 404
+    updated = await clients.lore.patch(url, json={"description": "Description"})
+    assert updated.json()["data"]["description"] == "Description"
+    cleared = await clients.lore.patch(url, json={"description": None})
+    assert cleared.json()["data"]["description"] is None
+    assert (await clients.lore.delete(f"/api/v1/world-events/{b['id']}")).status_code == 200
+    assert (await clients.lore.delete(f"/api/v1/world-events/{b['id']}")).status_code == 200
+
+
+async def test_reorder_confirmation_and_dependency_removal(clients: Clients) -> None:
+    a = await make_event(clients.lore, "A")
+    b = await make_event(clients.lore, "B", parent_ids=[a["id"]])
+    payload = {
+        "items": [{"event_id": b["id"], "sort_order": 1}, {"event_id": a["id"], "sort_order": 2}]
+    }
+    r = await clients.lore.post("/api/v1/world-events:reorder", json=payload)
+    assert r.status_code == 400
+    error = r.json()["errors"][0]
+    assert error["code"] == "DependencyRemovalConfirmationRequired"
+    unchanged = await post(clients.lore, "world-events:timeline", {"limit": 100})
+    assert [e["id"] for e in unchanged] == [a["id"], b["id"]]
+    confirmed = {**payload, "confirmed_dependency_ids": error["meta"]["required_confirmation_ids"]}
+    reorder = await post(clients.lore, "world-events:reorder", confirmed)
+    assert reorder["ordered_event_ids"] == [b["id"], a["id"]]
+    ordered = await post(clients.lore, "world-events:timeline", {"limit": 100})
+    assert ordered[0]["parent_ids"] == []
+    edge = await post(
+        clients.lore, "event-dependencies", {"parent_id": b["id"], "child_id": a["id"]}
+    )
+    assert (await clients.lore.delete(f"/api/v1/event-dependencies/{edge['id']}")).json() == {
+        "data": None
+    }
+    await post(
+        clients.lore, "event-dependencies:remove", {"parent_id": b["id"], "child_id": a["id"]}
+    )
+
+
+async def test_consistency_missing_and_empty_participants(clients: Clients) -> None:
+    c = await post(clients.lore, "characters", {"name": "Mira"})
+    a = await make_event(
+        clients.lore, "Appears", type="NPC_APPEAR", participants=[{"character_id": c["id"]}]
+    )
+    b = await make_event(
+        clients.lore, "Quest", parent_ids=[a["id"]], participants=[{"character_id": c["id"]}]
+    )
+    result = await post(clients.lore, "world-events:check-consistency", {"creates": [b["id"]]})
+    codes = {w["code"] for w in result["warnings"]}
+    assert {"MISSING_PREREQUISITES", "UNMENTIONED_EVENT_PARTICIPANT"} <= codes
+    result = await post(
+        clients.lore,
+        "world-events:check-consistency",
+        {"creates": [a["id"], b["id"]], "participating_character_ids": [c["id"]]},
+    )
+    assert result["valid"]
+
+
+async def test_transitive_requirements_and_unknown_reference(clients: Clients) -> None:
+    a = await make_event(clients.lore, "A")
+    b = await make_event(clients.lore, "B", parent_ids=[a["id"]])
+    c = await make_event(clients.lore, "C", parent_ids=[b["id"]])
+    result = await post(
+        clients.lore,
+        "world-events:check-consistency",
+        {"requires": [b["id"]], "creates": [c["id"]]},
+    )
+    assert result["valid"]
+    missing = await post(clients.lore, "world-events:check-consistency", {"references": [999]})
+    assert missing["warnings"][0]["code"] == "UNKNOWN_REFERENCED_EVENT"
+
+
+async def test_character_life_roles(clients: Clients) -> None:
+    a = await post(clients.lore, "characters", {"name": "Aster"})
+    b = await post(clients.lore, "characters", {"name": "Witness"})
+    before = await make_event(clients.lore, "Before introduction")
+    intro = await make_event(
+        clients.lore, "Introduction", type="NPC_APPEAR", participants=[{"character_id": a["id"]}]
+    )
+    death = await make_event(
+        clients.lore,
+        "Death",
+        type="CHARACTER_DEATH",
+        parent_ids=[intro["id"]],
+        participants=[
+            {"character_id": a["id"], "role": "TARGET"},
+            {"character_id": b["id"], "role": "WITNESS"},
+        ],
+    )
+    result = await post(
+        clients.lore,
+        "world-events:check-consistency",
+        {
+            "requires": [death["id"]],
+            "participating_character_ids": [a["id"], b["id"]],
         },
     )
-    e2_id = e2_res.json()["id"]
-
-    # Create event 3 with parents e1 and e2
-    e3_res = await client.post(
-        "/api/v1/world-events",
-        json={
-            "title": "Falk origin revealed",
-            "type": "REVELATION",
-            "parent_ids": [e1_id, e2_id],
-            "participants": [
-                {"character_id": falk_id, "role": "PARTICIPANT"},
-                {"character_id": konrad_id, "role": "PARTICIPANT"},
-            ],
-        },
+    assert {w["code"] for w in result["warnings"]} == {"CHARACTER_ALREADY_DEAD"}
+    assert [
+        w["character_id"] for w in result["warnings"] if w["code"] == "CHARACTER_ALREADY_DEAD"
+    ] == [a["id"]]
+    early = await post(
+        clients.lore,
+        "world-events:check-consistency",
+        {"requires": [before["id"]], "participating_character_ids": [a["id"]]},
     )
-    e3_id = e3_res.json()["id"]
+    assert early["warnings"][0]["code"] == "CHARACTER_NOT_YET_PRESENT"
 
-    # 1. Valid case
-    valid_check = await client.post(
-        "/api/v1/consistency/check",
-        json={
-            "requires": [e1_id, e2_id],
-            "creates": [e3_id],
-            "participating_character_ids": [falk_id, konrad_id],
-        },
+    unplaced = await post(
+        clients.lore, "world-events:check-consistency", {"participating_character_ids": [a["id"]]}
     )
-    assert valid_check.status_code == 200
-    res_data = valid_check.json()
-    assert res_data["valid"] is True
-    assert len(res_data["warnings"]) == 0
+    assert unplaced["valid"]
 
-    # 2. Invalid case: missing prerequisite e2 and character konrad
-    invalid_check = await client.post(
-        "/api/v1/consistency/check",
-        json={
-            "requires": [e1_id],
-            "creates": [e3_id],
-            "participating_character_ids": [falk_id],
-        },
+
+async def test_backstory_before_companion_join(clients: Clients) -> None:
+    person = await post(clients.lore, "characters", {"name": "Companion"})
+    past = await make_event(clients.lore, "Childhood", type="CHARACTER_BACKSTORY")
+    await make_event(
+        clients.lore,
+        "Joins party",
+        type="COMPANION_JOIN",
+        participants=[{"character_id": person["id"], "role": "TARGET"}],
     )
-    assert invalid_check.status_code == 200
-    inv_data = invalid_check.json()
-    assert inv_data["valid"] is False
-    warning_codes = [w["code"] for w in inv_data["warnings"]]
-    assert "MISSING_PREREQUISITES" in warning_codes
-    assert "UNMENTIONED_EVENT_PARTICIPANT" in warning_codes
+    result = await post(
+        clients.lore,
+        "world-events:check-consistency",
+        {"requires": [past["id"]], "participating_character_ids": [person["id"]]},
+    )
+    assert result["valid"]

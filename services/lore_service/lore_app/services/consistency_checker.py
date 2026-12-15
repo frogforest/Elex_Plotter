@@ -1,133 +1,194 @@
-from lore_app.models.entities import Character, EventDependency, EventParticipant, WorldEvent
-from lore_app.schemas.dto import (
-    ConsistencyCheckRequest,
-    ConsistencyCheckResponse,
-    ConsistencyWarning,
-)
-from lore_app.services.graph_manager import DependencyGraphManager
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from lore_app.models.entities import (
+    Character,
+    EventDependency,
+    EventParticipant,
+    EventType,
+    ParticipantRole,
+    WorldEvent,
+)
+from lore_app.schemas.dto import (
+    ConsistencyCheckRequest,
+    ConsistencyCheckResponse,
+    ConsistencyWarning,
+    WarningCode,
+)
+from lore_app.services.graph_manager import DependencyGraphManager
+
 
 class ConsistencyChecker:
-    """Validates narrative canon consistency, missing prerequisites, and participant logic."""
+    """Check structured canon metadata, not the semantic meaning of prose."""
 
-    def __init__(self, session: AsyncSession):
+    INTRODUCTION_TYPES = (EventType.COMPANION_JOIN, EventType.NPC_APPEAR)
+
+    def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def check(self, request: ConsistencyCheckRequest) -> ConsistencyCheckResponse:
-        # 1. Fetch all events and their dependencies from DB
-        events_res = await self.session.execute(
+        result = await self.session.scalars(
             select(WorldEvent).options(
                 selectinload(WorldEvent.participants).selectinload(EventParticipant.character)
             )
         )
-        all_events = {e.id: e for e in events_res.scalars().all()}
-
-        deps_res = await self.session.execute(select(EventDependency))
-        all_deps = [(d.parent_id, d.child_id) for d in deps_res.scalars().all()]
-
-        # 2. Build DAG
-        graph_mgr = DependencyGraphManager()
-        graph_mgr.build_from_dependencies(list(all_events.keys()), all_deps)
-
+        events = {e.id: e for e in result.all()}
+        deps = (await self.session.scalars(select(EventDependency))).all()
+        graph = DependencyGraphManager()
+        graph.build_from_dependencies(list(events), [(d.parent_id, d.child_id) for d in deps])
+        timeline = graph.topological_sort(
+            sort_keys={eid: e.sort_order for eid, e in events.items()}
+        )
+        position = {eid: i for i, eid in enumerate(timeline)}
+        requires, creates, references = (
+            set(request.requires),
+            set(request.creates),
+            set(request.references),
+        )
+        chars = set(request.participating_character_ids)
         warnings: list[ConsistencyWarning] = []
-        satisfied_events = set(request.requires)
 
-        # Check missing requires existence
-        for req_id in request.requires:
-            if req_id not in all_events:
+        for ids, code, label in (
+            (requires, WarningCode.MISSING_REQUIRE_EVENT, "Предшествующая веха"),
+            (creates, WarningCode.UNKNOWN_CREATED_EVENT, "Создаваемая веха"),
+            (references, WarningCode.UNKNOWN_REFERENCED_EVENT, "Упоминаемая веха"),
+        ):
+            for eid in sorted(ids - events.keys()):
                 warnings.append(
                     ConsistencyWarning(
-                        code="MISSING_REQUIRE_EVENT",
-                        event_id=req_id,
-                        message=f"Required event ID {req_id} does not exist in canon database.",
+                        code=code, event_id=eid, message=f"{label} #{eid} не существует."
                     )
                 )
 
-        # 3. For each created event, check if its prerequisite DAG ancestors are in requires
-        for create_id in request.creates:
-            event = all_events.get(create_id)
-            if not event:
+        completed = requires & events.keys()
+        for eid in list(completed):
+            completed |= graph.get_prerequisites(eid)
+        story_start = max((position[eid] for eid in completed if eid in position), default=-1)
+        # A scene with no chronological anchor is not automatically set before
+        # every event in the world. If it creates a milestone, that gives a time.
+        known_creates = creates & events.keys()
+        character_start = story_start
+        if character_start == -1 and known_creates:
+            character_start = min(position[eid] for eid in known_creates) - 1
+        anchored = bool(completed or known_creates)
+        anchors = (requires | creates) & events.keys()
+        backstory = bool(anchors) and all(
+            events[eid].type == EventType.CHARACTER_BACKSTORY for eid in anchors
+        )
+        for eid in sorted(creates & requires):
+            warnings.append(
+                ConsistencyWarning(
+                    code=WarningCode.CONFLICTING_EVENT_ROLES,
+                    event_id=eid,
+                    message=f"Веха #{eid} не может одновременно предшествовать и создаваться этой сценой.",
+                )
+            )
+        for eid in sorted(creates & events.keys()):
+            event = events[eid]
+            missing = graph.get_prerequisites(eid) - completed - creates
+            if missing:
+                titles = [events[x].title for x in sorted(missing) if x in events]
                 warnings.append(
                     ConsistencyWarning(
-                        code="UNKNOWN_CREATED_EVENT",
-                        event_id=create_id,
-                        message=f"Created event ID {create_id} does not exist in canon database.",
+                        code=WarningCode.MISSING_PREREQUISITES,
+                        event_id=eid,
+                        event_title=event.title,
+                        missing_prerequisites=titles,
+                        message=f"Для вехи «{event.title}» не указаны предпосылки: {', '.join(titles)}.",
+                    )
+                )
+            if position[eid] <= story_start and eid not in requires:
+                warnings.append(
+                    ConsistencyWarning(
+                        code=WarningCode.EVENT_BEFORE_STORY,
+                        event_id=eid,
+                        event_title=event.title,
+                        message=f"Веха «{event.title}» уже расположена до начала сцены.",
+                    )
+                )
+            # Run even when the story lists no characters at all.
+            for p in event.participants:
+                if p.character_id not in chars:
+                    name = p.character.name if p.character else f"#{p.character_id}"
+                    warnings.append(
+                        ConsistencyWarning(
+                            code=WarningCode.UNMENTIONED_EVENT_PARTICIPANT,
+                            event_id=eid,
+                            event_title=event.title,
+                            character_id=p.character_id,
+                            message=f"В событии «{event.title}» участвует {name}, но в сцене этот персонаж не указан.",
+                        )
+                    )
+
+        actual_chars = {
+            c.id: c
+            for c in (
+                await self.session.scalars(select(Character).where(Character.id.in_(chars)))
+            ).all()
+        }
+        for cid in sorted(chars):
+            char = actual_chars.get(cid)
+            if char is None:
+                warnings.append(
+                    ConsistencyWarning(
+                        code=WarningCode.UNKNOWN_CHARACTER,
+                        character_id=cid,
+                        message=f"Персонаж #{cid} не существует.",
                     )
                 )
                 continue
 
-            ancestors = graph_mgr.get_prerequisites(create_id)
-            missing = ancestors - satisfied_events
+            def affected(e: WorldEvent, character_id: int = cid) -> bool:
+                # A TARGET is explicitly affected; existing projects predominantly
+                # use PARTICIPANT, so retain that as fallback. Witnesses are not victims.
+                targets = [p for p in e.participants if p.role == ParticipantRole.TARGET]
+                relevant = targets or [
+                    p for p in e.participants if p.role == ParticipantRole.PARTICIPANT
+                ]
+                return any(p.character_id == character_id for p in relevant)
 
-            if missing:
-                missing_titles = [all_events[m].title for m in missing if m in all_events]
+            introductions = [
+                e
+                for e in events.values()
+                if e.type in self.INTRODUCTION_TYPES
+                and affected(e)
+                and not (backstory and e.type == EventType.COMPANION_JOIN)
+            ]
+            if anchored and introductions:
+                first = min(introductions, key=lambda e: position[e.id])
+                if position[first.id] > character_start and first.id not in creates:
+                    warnings.append(
+                        ConsistencyWarning(
+                            code=WarningCode.CHARACTER_NOT_YET_PRESENT,
+                            character_id=cid,
+                            event_id=first.id,
+                            event_title=first.title,
+                            message=f"Персонаж «{char.name}» ещё не появился: «{first.title}».",
+                        )
+                    )
+            prior_deaths = [
+                e
+                for e in events.values()
+                if e.type == EventType.CHARACTER_DEATH
+                and affected(e)
+                and position[e.id] <= character_start
+            ]
+            if prior_deaths:
+                death = max(prior_deaths, key=lambda e: position[e.id])
                 warnings.append(
                     ConsistencyWarning(
-                        code="MISSING_PREREQUISITES",
-                        event_id=create_id,
-                        event_title=event.title,
-                        message=(
-                            f"For event '{event.title}', the following canon prerequisites "
-                            f"are not satisfied in requirements: {', '.join(missing_titles)}"
-                        ),
-                        missing_prerequisites=missing_titles,
+                        code=WarningCode.CHARACTER_ALREADY_DEAD,
+                        character_id=cid,
+                        event_id=death.id,
+                        event_title=death.title,
+                        message=f"Персонаж «{char.name}» уже погиб в вехе «{death.title}».",
                     )
                 )
 
-        # 4. Check participating characters
-        if request.participating_character_ids:
-            chars_res = await self.session.execute(
-                select(Character).where(Character.id.in_(request.participating_character_ids))
-            )
-            existing_char_ids = {c.id for c in chars_res.scalars().all()}
-            for cid in request.participating_character_ids:
-                if cid not in existing_char_ids:
-                    warnings.append(
-                        ConsistencyWarning(
-                            code="UNKNOWN_CHARACTER",
-                            character_id=cid,
-                            message=f"Participating character ID {cid} does not exist in canon.",
-                        )
-                    )
-
-            # Check if created events involve characters not declared in story participants
-            for create_id in request.creates:
-                event = all_events.get(create_id)
-                if not event:
-                    continue
-                for participant in event.participants:
-                    if participant.character_id not in request.participating_character_ids:
-                        char_name = (
-                            participant.character.name
-                            if participant.character
-                            else str(participant.character_id)
-                        )
-                        warnings.append(
-                            ConsistencyWarning(
-                                code="UNMENTIONED_EVENT_PARTICIPANT",
-                                event_id=create_id,
-                                event_title=event.title,
-                                character_id=participant.character_id,
-                                message=(
-                                    f"Event '{event.title}' involves character '{char_name}', "
-                                    f"but this character is not marked as participating in this story."
-                                ),
-                            )
-                        )
-
-        # 5. Build timeline order of all relevant events (requires + creates)
-        relevant_event_ids = list(set(request.requires + request.creates))
-        timeline_order: list[int] = []
-        try:
-            timeline_order = graph_mgr.topological_sort(relevant_event_ids)
-        except Exception:
-            timeline_order = relevant_event_ids
-
+        relevant = requires | creates | references
         return ConsistencyCheckResponse(
-            valid=len(warnings) == 0,
+            valid=not warnings,
             warnings=warnings,
-            timeline_order=timeline_order,
+            timeline_order=[eid for eid in timeline if eid in relevant],
         )

@@ -1,85 +1,110 @@
+"""Start the two independent APIs and the local Studio without killing other processes."""
+
+import http.server
 import multiprocessing
 import os
+import socket
 import sys
 import time
 import webbrowser
+from pathlib import Path
+from typing import Any
 
+import httpx
 import uvicorn
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "services" / "lore_service"))
+sys.path.insert(0, str(ROOT / "services" / "story_service"))
 
 
 def run_lore_service() -> None:
-    """Runs Lore Service (FastAPI) on port 8001."""
-    # Ensure lore_service directory is in pythonpath
-    sys.path.insert(0, os.path.abspath("services/lore_service"))
-    from lore_app.main import app as lore_app
+    from lore_app.main import app
 
-    uvicorn.run(lore_app, host="127.0.0.1", port=8001, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=8001, log_level="info")
 
 
 def run_story_service() -> None:
-    """Runs Story Service (FastAPI) on port 8002."""
-    sys.path.insert(0, os.path.abspath("services/story_service"))
-    from story_app.main import app as story_app
+    from story_app.main import app
 
-    uvicorn.run(story_app, host="127.0.0.1", port=8002, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=8002, log_level="info")
+
+
+class UIHandler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, directory=str(ROOT / "ui"), **kwargs)
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store, max-age=0")
+        super().end_headers()
 
 
 def run_ui_server() -> None:
-    """Serves the frontend static files on port 3000."""
-    import http.server
-    import socketserver
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 3000), UIHandler) as server:
+        server.serve_forever()
 
-    ui_dir = os.path.abspath("ui")
 
-    from typing import Any
+def port_available(port: int) -> bool:
+    try:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
 
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, directory=ui_dir, **kwargs)
 
-        def log_message(self, format: str, *args: Any) -> None:
-            pass  # quiet mode
-
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("127.0.0.1", 3000), Handler) as httpd:
-        httpd.serve_forever()
+def wait_until_healthy(processes: list[multiprocessing.Process]) -> bool:
+    paths = [
+        "http://127.0.0.1:8001/health",
+        "http://127.0.0.1:8002/health",
+        "http://127.0.0.1:3000/",
+    ]
+    with httpx.Client(timeout=0.5, trust_env=False) as client:
+        for _ in range(100):
+            if not all(p.is_alive() for p in processes):
+                return False
+            try:
+                if all(client.get(path).is_success for path in paths):
+                    return True
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.2)
+    return False
 
 
 def main() -> None:
+    os.chdir(ROOT)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-
-    print("=" * 60)
-    print("Запуск Canon Story Studio...")
-    print("   * Lore Service:   http://127.0.0.1:8001 (Docs: /docs)")
-    print("   * Story Service:  http://127.0.0.1:8002 (Docs: /docs)")
-    print("   * Веб-интерфейс:  http://127.0.0.1:3000")
-    print("=" * 60)
-
-    # Spawn processes for services
-    p_lore = multiprocessing.Process(target=run_lore_service, daemon=True)
-    p_story = multiprocessing.Process(target=run_story_service, daemon=True)
-    p_ui = multiprocessing.Process(target=run_ui_server, daemon=True)
-
-    p_lore.start()
-    p_story.start()
-    p_ui.start()
-
-    time.sleep(1.5)
-    print("🌐 Открываю интерфейс в браузере...")
-    webbrowser.open("http://127.0.0.1:3000")
-
-    print("\n[OK] Приложение запущено и готово к работе.")
-    print("Нажмите Ctrl+C в терминале для остановки серверов.\n")
-
+    ports = [port for port in (8001, 8002, 3000) if not port_available(port)]
+    if ports:
+        print(f"Порты заняты: {ports}. Остановите только свои старые экземпляры приложения.")
+        raise SystemExit(1)
+    processes = [
+        multiprocessing.Process(target=fn, daemon=True)
+        for fn in (run_lore_service, run_story_service, run_ui_server)
+    ]
     try:
-        p_ui.join()
+        for p in processes:
+            p.start()
+        if not wait_until_healthy(processes):
+            print("Не удалось запустить все сервисы. Проверьте сообщения выше.")
+            raise SystemExit(1)
+        print(f"Elex Plotter v2.6 — {ROOT}")
+        print("Elex Plotter: http://127.0.0.1:3000/?v=2.6")
+        print("Lore API: http://127.0.0.1:8001/docs; Story API: http://127.0.0.1:8002/docs")
+        webbrowser.open("http://127.0.0.1:3000/?v=2.6")
+        while all(p.is_alive() for p in processes):
+            time.sleep(0.5)
     except KeyboardInterrupt:
-        print("\nОстановка серверов...")
-        p_lore.terminate()
-        p_story.terminate()
-        p_ui.terminate()
-        print("Готово. До свидания!")
+        print("Остановка Elex Plotter.")
+    finally:
+        for p in processes:
+            if p.is_alive():
+                p.terminate()
+        for p in processes:
+            if p.pid is not None:
+                p.join(timeout=5)
 
 
 if __name__ == "__main__":
